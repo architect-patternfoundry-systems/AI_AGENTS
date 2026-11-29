@@ -205,7 +205,13 @@ Tilt-managed image references.
 - Stale names pointing at dormant workloads are a defect class; prefer
   an explicit indirection field over renames that cascade.
 - Apply manifests through the reconciler's tool (`kubectl apply -k`),
-  not raw `-f`, or hashed/nameReference transforms diverge.
+  not raw `-f`, or hashed/nameReference transforms diverge. Verify new
+  manifests/sealed secrets appear in `kustomize build` (explicit
+  `resources:` lists silently skip unlisted files).
+- Secret cutovers: grep literal env values as well as `secretKeyRef`,
+  strip literal `value` before migrating to `valueFrom`, restart pods
+  using `subPath` mounts, and ensure entrypoints never write to read-only
+  mounts.
 - Full rules: `global/gitops-live-state-discipline.md`.
 
 ## 10. Out-of-scope guardrails

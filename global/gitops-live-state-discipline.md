@@ -104,8 +104,9 @@ kustomization's applied state.
 9. **Credentials never appear in diagnostics, logs, or CI output.** Run
    gitleaks before push; capture evidence via `secretKeyRef`/pod env,
    not literals. *(The incident postmortem in
-   `docs/credential-exposure-postmortem.md` covers the full
-   containment/rotation protocol — cited here, not duplicated.)*
+   `global/incidents/archive/2026-11-24-credential-exposure-rotation/postmortem.md`
+   covers the full containment/rotation protocol — cited here, not
+   duplicated.)*
 
 10. **Apply Git manifests through the same tool Flux uses.** `kubectl
     apply -f` on a raw manifest skips kustomize's hashing/nameReference
@@ -114,6 +115,46 @@ kustomization's applied state.
     `kubectl apply -k <kustomization-dir>` for parity.
     *(The nanny prod-spec restore needed `-k` to preserve the hashed
     tenant-registry volume reference.)*
+
+11. **Secret consumer census MUST grep literal env values, not only
+    `secretKeyRef`.** Workloads occasionally carry hardcoded or inline
+    credential values outside `secretKeyRef`/`envFrom`. A rotation
+    inventory that searches only secret references silently misses those
+    consumers and breaks them at cutover.
+    *(`storyloom`/`synthesis-worker` missed the MinIO root rotation during
+    the Stage-5 inventory until literal env values were audited.)*
+
+12. **Strip literal `value` before migrating an env var to `valueFrom`.**
+    A 3-way `kubectl apply` strategic merge retains the previous literal
+    `value` alongside the new `valueFrom`, which fails Kubernetes API
+    validation (`may not be specified when value is not empty`). Remove
+    or null out `value` explicitly in the patch/migration step.
+    *(`storyloom-api` repoint failed mid-apply due to the retained
+    literal `value` key.)*
+
+13. **Explicit Kustomize `resources:` lists silently skip unlisted files.**
+    Dropping a new manifest or sealed secret into a Kustomize directory
+    without adding it to `kustomization.yaml` emits no error and never
+    applies the object. Always verify inclusion against rendered output
+    (`kustomize build` / `kubectl kustomize`).
+    *(`storyloom-minio-creds` remained invisible to Flux until explicitly
+    added to `resources:`.)*
+
+14. **`subPath` secret and ConfigMap mounts never live-reload.**
+    Kubernetes does not project secret/ConfigMap updates into `subPath`
+    volume mounts — pods hold stale bytes indefinitely until restarted.
+    Any cutover or rotation touching a `subPath`-mounted secret requires
+    an explicit pod rollout/restart and live verification.
+    *(pgbouncer credential cutover held stale mounted bytes until
+    restarted.)*
+
+15. **Entrypoints MUST NOT mutate read-only mounts or rootfs.** Container
+    startup scripts that append to or rewrite mounted config files (or
+    write under a read-only root filesystem) fail into `CrashLoopBackOff`.
+    Verify mount/rootfs writability and guard mutating entrypoint logic
+    (or stage to an explicit writable `emptyDir` / `/tmp`).
+    *(pgbouncer `DB_USER` userlist-append check triggered
+    `CrashLoopBackOff` on a read-only mount.)*
 
 ## Where each class lands
 
