@@ -280,6 +280,19 @@ Tilt-managed image references.
 - Full path: `global/secrets-lifecycle.md`; rotation/exposure protocol:
   `global/incidents/archive/2026-11-24-credential-exposure-rotation/postmortem.md`.
 
+### Generated-artifact contract
+
+- Committed files produced by deterministic renderers are checkpoints,
+  not documents: validity = content ≡ render(source) + provenance
+  resolves on the default branch + key stability. Verify each property
+  separately.
+- Every renderer needs a `--check`/`--validate` mode wired into the CI
+  job that watches the *source* file — pre-commit-only enforcement lets
+  drift reach main.
+- Never infer a migration from a render diff until carry-forward state
+  is confirmed loaded (cold render ≠ real diff).
+- Full rules: `global/generated-artifact-contract.md`.
+
 ## 10. Out-of-scope guardrails
 
 Do not create or deploy new services, ports, public domains, Slack
