@@ -299,3 +299,12 @@ Acceptance criteria:
 - `{{ gen.output }}` — generated from `{{ gen.source }}` via `{{ gen.generator }}`. Policy: {{ gen.policy }}. Do not hand-edit.
 {% endfor %}
 {% endif %}
+{% if global_conventions %}
+
+## Global governance conventions (AI_AGENTS/global/)
+
+Consult the applicable cross-cutting conventions (auto-discovered from `AI_AGENTS/global/`):
+{% for conv in global_conventions -%}
+- `{{ conv.id }}.md` — {{ conv.title }}
+{% endfor -%}
+{% endif %}

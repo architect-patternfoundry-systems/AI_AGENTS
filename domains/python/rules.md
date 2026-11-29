@@ -40,6 +40,10 @@ Rules and patterns specific to Python development in this workspace.
 - Provide .env.example as template
 - Use environment-specific configurations
 
+## Asyncio & Concurrency
+- **Never perform blocking/sync I/O under `asyncio.Lock`.** An `asyncio.Lock` serializes coroutines on the event loop without offloading work to a thread; synchronous database calls (`sqlite3`, sync SQLAlchemy `Session`), blocking HTTP clients, or blocking disk I/O inside an async path (especially while holding a lock) starve the event loop and trigger `LOOP_LAG`. *(Observed in `storyloom#86`.)*
+- Use native async drivers (`asyncpg`, `aiosqlite`, `httpx.AsyncClient`), or offload unavoidable blocking calls via `asyncio.to_thread()` / a dedicated executor outside the event loop.
+
 ## Resource Resolution [TRIGGER: sys._MEIPASS, os.path.join, config loading, plugin discovery, asset loading, resource locator, path resolution]
 
 Before implementing ANY of the above patterns:

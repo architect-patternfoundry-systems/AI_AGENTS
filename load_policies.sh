@@ -7,10 +7,10 @@
 set -euo pipefail
 
 # --- CONFIGURATION ---
-AI_AGENTS_ROOT="/home/cortex/workspace/AI_AGENTS"
-WORKSPACE_ROOT="/home/cortex/workspace"
+AI_AGENTS_ROOT="${AI_AGENTS_ROOT:-/home/cortex/workspace/AI_AGENTS}"
+WORKSPACE_ROOT="${WORKSPACE_ROOT:-/home/cortex/workspace}"
 CURRENT_DIR="$(pwd)"
-CACHE_DIR="/tmp/ai_agents_cache"
+CACHE_DIR="${CACHE_DIR:-/tmp/ai_agents_cache}"
 CACHE_TTL=3600  # 1 hour cache
 
 # --- COLORS ---
@@ -20,10 +20,10 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m'
 
-log_info() { echo -e "${GREEN}[INFO]${NC} $1"; }
-log_debug() { echo -e "${BLUE}[DEBUG]${NC} $1"; }
-log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
-log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
+log_info() { echo -e "${GREEN}[INFO]${NC} $1" >&2; }
+log_debug() { echo -e "${BLUE}[DEBUG]${NC} $1" >&2; }
+log_warn() { echo -e "${YELLOW}[WARN]${NC} $1" >&2; }
+log_error() { echo -e "${RED}[ERROR]${NC} $1" >&2; }
 
 # --- CONTEXT DETECTION ---
 detect_context() {
@@ -83,22 +83,24 @@ load_global_policies() {
     
     local global_policies=()
     
-    # Infrastructure standards
-    if [ -f "$AI_AGENTS_ROOT/global/infrastructure.md" ]; then
-        global_policies+=("$AI_AGENTS_ROOT/global/infrastructure.md")
-        log_debug "  + Infrastructure standards"
+    # Auto-discover all global governance docs (global/*.md)
+    if [ -d "$AI_AGENTS_ROOT/global" ]; then
+        for doc in "$AI_AGENTS_ROOT/global"/*.md; do
+            if [ -f "$doc" ]; then
+                global_policies+=("$doc")
+                log_debug "  + Global governance: $(basename "$doc")"
+            fi
+        done
     fi
-    
-    # Operations standards
-    if [ -f "$AI_AGENTS_ROOT/global/operations.md" ]; then
-        global_policies+=("$AI_AGENTS_ROOT/global/operations.md")
-        log_debug "  + Operations standards"
-    fi
-    
-    # Security standards
-    if [ -f "$AI_AGENTS_ROOT/global/security.md" ]; then
-        global_policies+=("$AI_AGENTS_ROOT/global/security.md")
-        log_debug "  + Security standards"
+
+    # Auto-discover versioned global operating policies (policies/global/*.md)
+    if [ -d "$AI_AGENTS_ROOT/policies/global" ]; then
+        for doc in "$AI_AGENTS_ROOT/policies/global"/*.md; do
+            if [ -f "$doc" ]; then
+                global_policies+=("$doc")
+                log_debug "  + Global policy: $(basename "$doc")"
+            fi
+        done
     fi
     
     # ADRs
@@ -111,7 +113,9 @@ load_global_policies() {
         log_debug "  + Architectural decisions (ADRs)"
     fi
     
-    echo "${global_policies[@]}"
+    if [ ${#global_policies[@]} -gt 0 ]; then
+        printf '%s\n' "${global_policies[@]}"
+    fi
 }
 
 load_domain_policies() {
@@ -218,24 +222,45 @@ compile_policies() {
     
     # Create cache directory
     mkdir -p "$CACHE_DIR"
-    
+
+    json_array() {
+        local first=1
+        printf '['
+        for item in "$@"; do
+            [ -z "$item" ] && continue
+            if [ "$first" -eq 0 ]; then printf ','; fi
+            printf '"%s"' "$item"
+            first=0
+        done
+        printf ']'
+    }
+
+    local global_list=()
+    local domain_list=()
+    local context_list=()
+    mapfile -t global_list < <(load_global_policies)
+    read -ra domain_list <<< "$(load_domain_policies)"
+    read -ra context_list <<< "$(load_context_policies)"
+
     # Compile to JSON
-    echo "{"
-    echo "  \"context\": {"
-    echo "    \"repo_name\": \"$REPO_NAME\","
-    echo "    \"repo_root\": \"$REPO_ROOT\","
-    echo "    \"tech_stack\": [$(printf '"%s",' "${TECH_STACK[@]}" | sed 's/,$//')],"
-    echo "    \"workspace_context\": \"$WORKSPACE_CONTEXT\","
-    echo "    \"current_dir\": \"$CURRENT_DIR\""
-    echo "  },"
-    echo "  \"policies\": {"
-    echo "    \"global\": [$(printf '"%s",' $(load_global_policies) | sed 's/,$//')],"
-    echo "    \"domain\": [$(printf '"%s",' $(load_domain_policies) | sed 's/,$//')],"
-    echo "    \"context\": [$(printf '"%s",' $(load_context_policies) | sed 's/,$//')]"
-    echo "  },"
-    echo "  \"priority_order\": [\"context\", \"domain\", \"global\"],"
-    echo "  \"cache_timestamp\": $(date +%s)"
-    echo "}" > "$cache_file"
+    {
+        echo "{"
+        echo "  \"context\": {"
+        echo "    \"repo_name\": \"$REPO_NAME\","
+        echo "    \"repo_root\": \"$REPO_ROOT\","
+        echo "    \"tech_stack\": $(json_array ${TECH_STACK[@]+"${TECH_STACK[@]}"}),"
+        echo "    \"workspace_context\": \"$WORKSPACE_CONTEXT\","
+        echo "    \"current_dir\": \"$CURRENT_DIR\""
+        echo "  },"
+        echo "  \"policies\": {"
+        echo "    \"global\": $(json_array ${global_list[@]+"${global_list[@]}"}),"
+        echo "    \"domain\": $(json_array ${domain_list[@]+"${domain_list[@]}"}),"
+        echo "    \"context\": $(json_array ${context_list[@]+"${context_list[@]}"})"
+        echo "  },"
+        echo "  \"priority_order\": [\"context\", \"domain\", \"global\"],"
+        echo "  \"cache_timestamp\": $(date +%s)"
+        echo "}"
+    } > "$cache_file"
     
     log_info "Policies compiled and cached"
     cat "$cache_file"
@@ -271,6 +296,13 @@ validate_policies() {
     
     if [ ! -f "$AI_AGENTS_ROOT/global/security.md" ]; then
         log_warn "Missing global security policy"
+        missing_count=$((missing_count + 1))
+    else
+        policy_count=$((policy_count + 1))
+    fi
+
+    if [ ! -f "$AI_AGENTS_ROOT/policies/global/cross-agent-operating-protocol.md" ]; then
+        log_warn "Missing cross-agent operating protocol"
         missing_count=$((missing_count + 1))
     else
         policy_count=$((policy_count + 1))
