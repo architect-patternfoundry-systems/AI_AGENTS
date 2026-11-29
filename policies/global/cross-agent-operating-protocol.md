@@ -121,6 +121,25 @@ Do not hand-edit generated files unless the task explicitly requires it. When
 generated output is committed, regenerate it from the authoritative source
 and verify the working tree is deterministic after regeneration.
 
+### Cross-repo alignment
+
+The workspace is one system split across repos; findings must outlive your
+session. See `global/cross-repo-agent-alignment.md` for the full convention.
+
+- A defect signature confirmed in one repo gets grepped in sibling repos —
+  vendored/copied code carries identical bugs.
+- Findings are filed in the owning repo's tracker with class + fix
+  direction — not only reported in-session.
+- Cross-repo evidence goes on the governing PR/issue, which is what the
+  next agent loads.
+- State-bug fixes verify under reproduced concurrency/state, not just a
+  green re-run.
+- Parallel manifests/configs for one thing are a drift defect — reconcile
+  to SSOT. Topology changes audit dependent config (redirect bases, CORS,
+  secrets pinning origins).
+- Long-lived branches rebase onto latest `main` before building on shared
+  files.
+
 ## 6. Dependency and exception policy
 
 Do not use an exception to hide a dependency required by the verification
