@@ -140,6 +140,20 @@ session. See `global/cross-repo-agent-alignment.md` for the full convention.
 - Long-lived branches rebase onto latest `main` before building on shared
   files.
 
+### Repo-local declarations
+
+- Repo conventions that legitimately diverge (default branch, branch
+  prefixes, merge gate, session-evidence channel, artifact index,
+  exception approver, backup policy) are declared in each repo's
+  `## Local declarations` block — read it before applying any global
+  git/session habit. Do not assume `main`, do not assume the merge gate,
+  and do not commit session artifacts unless the repo declares that
+  channel.
+- Where a repo is silent on a dimension, the strictest observed
+  convention applies (PR-required, named-file staging, no direct pushes
+  to the default branch, untracked session evidence).
+- Full dimensions and fallback table: `global/repo-local-declarations.md`.
+
 ## 6. Dependency and exception policy
 
 Do not use an exception to hide a dependency required by the verification
@@ -250,6 +264,21 @@ Tilt-managed image references.
   using `subPath` mounts, and ensure entrypoints never write to read-only
   mounts.
 - Full rules: `global/gitops-live-state-discipline.md`.
+
+### Secrets lifecycle
+
+- The workspace secret stack is sops+age sealed manifests applied by
+  Flux — not Vault/cloud KMS, not plaintext-in-git, not literal env
+  values. Check `.sops.yaml` for the repo's recipient (some subtrees use
+  a different key), set `SOPS_AGE_KEY_FILE` explicitly, seal in place,
+  verify `ENC[...]` form before committing, and register the file in the
+  kustomization's `resources:` list or Flux silently skips it.
+- Mint scoped per-consumer credentials; shared root credentials are for
+  bootstrap and emergencies only.
+- Local `.env`/credential files are generated artifacts — provenance
+  header, regen command, gitignored, never the source of truth.
+- Full path: `global/secrets-lifecycle.md`; rotation/exposure protocol:
+  `global/incidents/archive/2026-11-24-credential-exposure-rotation/postmortem.md`.
 
 ## 10. Out-of-scope guardrails
 

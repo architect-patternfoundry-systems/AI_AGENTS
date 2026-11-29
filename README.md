@@ -22,6 +22,8 @@ AI_AGENTS/
 │   ├── cross-repo-agent-alignment.md  # Cross-repo defect propagation, evidence relay, config drift
 │   ├── security.md              # Security policies and requirements
 │   ├── gitops-live-state-discipline.md  # Flux ownership, waitable blocks, stale-name hazards
+│   ├── secrets-lifecycle.md     # sops+age sealing, scoped credentials, .env artifacts
+│   ├── repo-local-declarations.md # Per-repo convention dimensions + fallbacks
 │   └── adr/                     # Architectural Decision Records
 │       ├── ADR-013-drop-folder-worker.md
 │       ├── ADR-014-ingestion-gateway.md

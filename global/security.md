@@ -11,9 +11,13 @@ Cross-cutting security policies and requirements for all services and repositori
 - Use git-secrets or similar tools to detect secrets in commits
 
 ### Secret Storage
-- Use Kubernetes Secrets for cluster secrets
+- Use Kubernetes Secrets for cluster secrets — **the workspace mechanism is
+  sops+age sealed manifests applied by Flux**: see
+  `global/secrets-lifecycle.md` for the actual create/seal/register/verify
+  path, scoped-credential direction, and local `.env` artifact rules.
+  (External secret managers below are general principles, not the
+  workspace stack.)
 - Use environment-specific ConfigMaps for configuration
-- Use external secret managers (HashiCorp Vault, AWS Secrets Manager) for sensitive data
 - Rotate secrets regularly (minimum quarterly)
 
 ### Secret Access
