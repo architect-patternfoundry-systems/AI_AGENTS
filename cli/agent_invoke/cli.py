@@ -24,6 +24,7 @@ from pathlib import Path
 # ─── Constants───────────────────────────────────────────────────────────────
 
 AI_AGENTS_ROOT = Path(__file__).resolve().parent.parent.parent
+GLOBAL_DIR = AI_AGENTS_ROOT / "global"
 POLICIES_DIR = AI_AGENTS_ROOT / "policies"
 PROFILES_DIR = AI_AGENTS_ROOT / "agent_profiles"
 SCHEMAS_DIR = AI_AGENTS_ROOT / "schemas"
@@ -93,6 +94,29 @@ def load_global_policies() -> list:
                 frontmatter["_digest"] = sha256_file(md_file)
                 policies.append(frontmatter)
     return policies
+
+
+def load_global_conventions() -> list:
+    """Auto-discover all cross-cutting global governance docs (global/*.md)."""
+    conventions = []
+    if not GLOBAL_DIR.exists():
+        return conventions
+    for md_file in sorted(GLOBAL_DIR.glob("*.md")):
+        if not md_file.is_file():
+            continue
+        title = md_file.stem
+        for line in md_file.read_text().splitlines():
+            if line.startswith("# "):
+                title = line[2:].strip()
+                break
+        conventions.append({
+            "id": f"global/{md_file.stem}",
+            "title": title,
+            "version": "1",
+            "_path": str(md_file),
+            "_digest": sha256_file(md_file),
+        })
+    return conventions
 
 
 def load_agent_profile(profile_id: str) -> dict:
@@ -170,6 +194,14 @@ def cmd_discover(args):
         print(f"  Global policies ({len(global_policies)}):")
         for p in global_policies:
             print(f"    - {p.get('policy_id', 'unknown')} v{p.get('version', '?')} [{p.get('status', '?')}]")
+
+    # Check for global governance conventions (global/*.md)
+    global_conventions = load_global_conventions()
+    if global_conventions:
+        print()
+        print(f"  Global conventions ({len(global_conventions)}):")
+        for c in global_conventions:
+            print(f"    - {c['id']}: {c['title']}")
 
     # Check for agent profiles
     profiles = sorted(PROFILES_DIR.glob("*.yaml"))
@@ -275,8 +307,9 @@ def cmd_compose(args):
         print(f"Error: agent profile not found: {profile_id}", file=sys.stderr)
         sys.exit(1)
 
-    # Load global policies
+    # Load global policies & global governance conventions
     global_policies = load_global_policies()
+    global_conventions = load_global_conventions()
 
     # Build invocation envelope
     invocation_id = f"inv_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
@@ -325,6 +358,9 @@ def cmd_compose(args):
             "global": [
                 {"id": p.get("policy_id", "unknown"), "version": str(p.get("version", "0")), "digest": p.get("_digest", "")}
                 for p in global_policies
+            ] + [
+                {"id": c["id"], "version": str(c.get("version", "1")), "digest": c.get("_digest", "")}
+                for c in global_conventions
             ],
             "domain": [],
             "repository": [{"id": repo_context.get("repository", "unknown"), "version": "1"}],
@@ -357,6 +393,7 @@ def cmd_compose(args):
             task_spec=task_spec,
             agent_profile=agent_profile,
             envelope=envelope,
+            global_conventions=global_conventions,
         )
 
     if args.output:
@@ -399,6 +436,16 @@ def cmd_explain(args):
             print(f"    Digest: {p.get('_digest')}")
             print(f"    Applies to: {p.get('applies_to', 'all')}")
             print(f"    Precedence level: {p.get('precedence', 'unspecified')}")
+        print()
+
+    # Global governance conventions (global/*.md)
+    global_conventions = load_global_conventions()
+    if global_conventions:
+        print("Global governance conventions:")
+        for c in global_conventions:
+            print(f"  - {c['id']}: {c['title']}")
+            print(f"    Path: {c['_path']}")
+            print(f"    Digest: {c['_digest']}")
         print()
 
     # Sensitive paths
@@ -455,6 +502,11 @@ def cmd_doctor(args):
     md_files = list(global_dir.glob("*.md")) if global_dir.exists() else []
     checks.append(("global_policies", str(global_dir), len(md_files) > 0))
     print(f"  [{'OK' if md_files else 'MISSING'}] global policies: {len(md_files)} file(s)")
+
+    # Check global governance conventions (global/*.md)
+    conv_files = list(GLOBAL_DIR.glob("*.md")) if GLOBAL_DIR.exists() else []
+    checks.append(("global_conventions", str(GLOBAL_DIR), len(conv_files) > 0))
+    print(f"  [{'OK' if conv_files else 'MISSING'}] global conventions: {len(conv_files)} file(s)")
 
     # Check repo contexts
     repo_files = list(REPO_POLICIES_DIR.glob("*.yaml")) if REPO_POLICIES_DIR.exists() else []

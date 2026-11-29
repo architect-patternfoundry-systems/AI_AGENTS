@@ -115,35 +115,33 @@ class PolicyLoader:
         return stack
     
     def load_global_policies(self) -> List[Path]:
-        """Load global governance policies"""
+        """Load global governance policies (auto-discovers global/*.md, policies/global/*.md, global/adr/*.md)"""
         print("📜 Loading global governance policies...")
-        policies = []
-        
-        # Infrastructure standards
-        infra_policy = self.ai_agents_root / "global" / "infrastructure.md"
-        if infra_policy.exists():
-            policies.append(infra_policy)
-            print("  ✅ Infrastructure standards")
-        
-        # Operations standards
-        ops_policy = self.ai_agents_root / "global" / "operations.md"
-        if ops_policy.exists():
-            policies.append(ops_policy)
-            print("  ✅ Operations standards")
-        
-        # Security standards
-        sec_policy = self.ai_agents_root / "global" / "security.md"
-        if sec_policy.exists():
-            policies.append(sec_policy)
-            print("  ✅ Security standards")
-        
+        policies: List[Path] = []
+
+        # Auto-discover all global governance docs (global/*.md)
+        global_dir = self.ai_agents_root / "global"
+        if global_dir.exists():
+            for doc in sorted(global_dir.glob("*.md")):
+                if doc.is_file():
+                    policies.append(doc)
+                    print(f"  ✅ Global governance: {doc.name}")
+
+        # Auto-discover versioned global operating policies (policies/global/*.md)
+        policies_global_dir = self.ai_agents_root / "policies" / "global"
+        if policies_global_dir.exists():
+            for doc in sorted(policies_global_dir.glob("*.md")):
+                if doc.is_file():
+                    policies.append(doc)
+                    print(f"  ✅ Global policy: {doc.name}")
+
         # ADRs
-        adr_dir = self.ai_agents_root / "global" / "adr"
+        adr_dir = global_dir / "adr"
         if adr_dir.exists():
-            for adr in adr_dir.glob("*.md"):
-                policies.append(adr)
-            print(f"  ✅ Architectural decisions ({len(list(adr_dir.glob('*.md')))} ADRs)")
-        
+            adrs = sorted(p for p in adr_dir.glob("*.md") if p.is_file())
+            policies.extend(adrs)
+            print(f"  ✅ Architectural decisions ({len(adrs)} ADRs)")
+
         return policies
     
     def load_domain_policies(self) -> List[Path]:
@@ -204,10 +202,19 @@ class PolicyLoader:
         cache_key = f"{self.repo_name}-{'-'.join(self.tech_stack)}-{self.workspace_context}"
         cache_file = self.cache_dir / f"{cache_key}.json"
         
-        # Check cache
+        # Check cache (invalidate if global/ or policies/global/ changed)
         if cache_file.exists():
-            cache_age = datetime.now() - datetime.fromtimestamp(cache_file.stat().st_mtime)
-            if cache_age < self.cache_ttl:
+            cache_mtime = cache_file.stat().st_mtime
+            cache_age = datetime.now() - datetime.fromtimestamp(cache_mtime)
+            watched_dirs = [
+                self.ai_agents_root / "global",
+                self.ai_agents_root / "policies" / "global",
+            ]
+            dirs_fresh = all(
+                (not d.exists()) or d.stat().st_mtime <= cache_mtime
+                for d in watched_dirs
+            )
+            if cache_age < self.cache_ttl and dirs_fresh:
                 print(f"⚡ Using cached policies (age: {cache_age.total_seconds():.0f}s)")
                 with open(cache_file) as f:
                     return json.load(f)
@@ -260,7 +267,8 @@ class PolicyLoader:
         required_policies = [
             ("infrastructure.md", "global/infrastructure.md"),
             ("operations.md", "global/operations.md"),
-            ("security.md", "global/security.md")
+            ("security.md", "global/security.md"),
+            ("cross-agent-operating-protocol.md", "policies/global/cross-agent-operating-protocol.md"),
         ]
         
         for name, path in required_policies:
