@@ -21,6 +21,7 @@ AI_AGENTS/
 │   ├── ci-stateful-runners.md   # Self-hosted runner state hazards + CI failure classification
 │   ├── cross-repo-agent-alignment.md  # Cross-repo defect propagation, evidence relay, config drift
 │   ├── security.md              # Security policies and requirements
+│   ├── gitops-live-state-discipline.md  # Flux ownership, waitable blocks, stale-name hazards
 │   └── adr/                     # Architectural Decision Records
 │       ├── ADR-013-drop-folder-worker.md
 │       ├── ADR-014-ingestion-gateway.md

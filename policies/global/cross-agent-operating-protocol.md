@@ -228,6 +228,29 @@ For Tilt-managed services, do not use raw `kubectl apply` against
 image-bearing manifests unless the task explicitly authorizes replacing
 Tilt-managed image references.
 
+### GitOps & live-state discipline
+
+- Check Flux ownership (`kustomize.toolkit.fluxcd.io` labels → owning
+  Kustomization → source branch) before any live mutation. Dev sessions
+  suspend the owner and resume on teardown; durable changes go through
+  Git. Live patches on unsuspended owners revert silently.
+- Report durability in four separate states: local commits, live
+  objects, remote publication, reconciler ownership. Do not claim GitOps
+  for workloads Flux does not manage.
+- Policy/capacity admission blocks are waitable, not terminal — classify
+  them as queue/wait, not ERROR, in callers.
+- Stale names pointing at dormant workloads are a defect class; prefer
+  an explicit indirection field over renames that cascade.
+- Apply manifests through the reconciler's tool (`kubectl apply -k`),
+  not raw `-f`, or hashed/nameReference transforms diverge. Verify new
+  manifests/sealed secrets appear in `kustomize build` (explicit
+  `resources:` lists silently skip unlisted files).
+- Secret cutovers: grep literal env values as well as `secretKeyRef`,
+  strip literal `value` before migrating to `valueFrom`, restart pods
+  using `subPath` mounts, and ensure entrypoints never write to read-only
+  mounts.
+- Full rules: `global/gitops-live-state-discipline.md`.
+
 ## 10. Out-of-scope guardrails
 
 Do not create or deploy new services, ports, public domains, Slack
