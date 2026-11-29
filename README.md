@@ -18,6 +18,7 @@ AI_AGENTS/
 ├── global/                      # Layer 1: Global governance (applies everywhere)
 │   ├── infrastructure.md        # NFS paths, security, deployment standards
 │   ├── operations.md            # Monitoring, logging, alerting standards
+│   ├── ci-stateful-runners.md   # Self-hosted runner state hazards + CI failure classification
 │   ├── security.md              # Security policies and requirements
 │   └── adr/                     # Architectural Decision Records
 │       ├── ADR-013-drop-folder-worker.md

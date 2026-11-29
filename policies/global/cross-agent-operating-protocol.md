@@ -155,6 +155,24 @@ If a required test cannot pass yet, create a clearly labeled `wip:` recovery
 commit rather than leaving critical work uncommitted. Do not present WIP as
 ready for merge.
 
+### Shared-runner state (persistent self-hosted runners)
+
+Self-hosted runners are stateful machines: the workdir, `/tmp`, and ambient
+toolchain carry state from whichever job ran last. See
+`global/ci-stateful-runners.md` for the full convention.
+
+- Before classifying a CI failure, reproduce it on an unmodified baseline
+  (clean `main`) when the cause is ambiguous. "Not in my diff" is not a
+  classification — deterministic failures on `main` are defects, not flakes.
+- Do not treat a persistent always-red gate as noise. Fix the mechanism or
+  escalate for quarantine — an ignored red gate is worse than no gate.
+- When authoring workflows: use dedicated Docker build-context directories,
+  run-namespaced scratch paths, and fresh venvs/containers for
+  environment-sensitive checks — never the shared workdir root, fixed `/tmp`
+  paths, or the runner's ambient env.
+- Do not mutate shared runner state (ambient env, foreign workdir files) to
+  make one workflow pass; fix the job's isolation instead.
+
 ## 8. Artifact governance
 
 For durable governance or user-facing artifacts — ADR, proposal,
