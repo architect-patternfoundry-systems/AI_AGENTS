@@ -19,6 +19,8 @@ AI_AGENTS/
 │   ├── infrastructure.md        # NFS paths, security, deployment standards
 │   ├── operations.md            # Monitoring, logging, alerting standards
 │   ├── security.md              # Security policies and requirements
+│   ├── gitops-live-state-discipline.md  # Flux ownership, waitable blocks, stale-name hazards
+│   ├── ci-stateful-runners.md    # Stateful-runner CI hygiene convention
 │   └── adr/                     # Architectural Decision Records
 │       ├── ADR-013-drop-folder-worker.md
 │       ├── ADR-014-ingestion-gateway.md
