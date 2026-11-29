@@ -19,6 +19,7 @@ AI_AGENTS/
 │   ├── infrastructure.md        # NFS paths, security, deployment standards
 │   ├── operations.md            # Monitoring, logging, alerting standards
 │   ├── ci-stateful-runners.md   # Self-hosted runner state hazards + CI failure classification
+│   ├── cross-repo-agent-alignment.md  # Cross-repo defect propagation, evidence relay, config drift
 │   ├── security.md              # Security policies and requirements
 │   └── adr/                     # Architectural Decision Records
 │       ├── ADR-013-drop-folder-worker.md
