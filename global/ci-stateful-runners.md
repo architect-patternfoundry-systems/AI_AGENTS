@@ -56,6 +56,17 @@ The fixes that hold treat the mechanism, not the instance.
    test set, run the same set locally before pushing — a narrower local gate
    is a false-green hazard (a missed file once shipped a mock that predated a
    select-then-predicate refactor; CI caught what local skipped).
+7. **Never commit dangling gitlinks.** Staging a nested git checkout creates
+   a `160000` gitlink entry with no matching `.gitmodules` record, breaking
+   `git submodule status` and recursive CI checkouts repo-wide. Before
+   committing a new directory, verify it contains no nested `.git` entry
+   (`git ls-files --stage | grep '^160000'`). *(Observed in `talent-platform`
+   → #88.)*
+8. **Local `.env` and credential files are generated artifacts, never SSOT.**
+   Any local `.env` or credential file materialized for dev/tooling must be
+   gitignored and include a provenance header + regeneration command pointing
+   back to the authoritative encrypted store. Never hand-maintain it as a
+   primary source of truth. *(Observed during tofu-state repair.)*
 
 ## Failure classification discipline
 
@@ -74,26 +85,20 @@ ambiguous** — a deterministic failure on `main` is a defect, not a flake.
 failures do not self-heal. "Not in my diff" is not a classification — run the
 baseline.
 
-## Known active defects (as of 2026-11-29)
+## Tracking active defects
 
-Chase these first; they are verified or strongly suspected persistent, not noise:
+Do not maintain a live defect backlog inside this convention doc — static lists
+bit-rot as fixes land. Track persistent runner/CI defects as issues in the
+owning repository with class label, baseline reproduction, and fix direction.
 
-- **`verify-dependencies` / `pip check` (AttunementWeaver)** — always-red gate;
-  runner ambient site-packages broken. Move the check into a job-created venv
-  or scope it to the project env. *(persistent env defect)*
-- **`test_casting_reconciler` AttributeError (AttunementWeaver)** — verified
-  on unmodified `main` (3/3): `casting_reconciler.py:106`
-  `except _s3().exceptions.NoSuchKey` evaluates `.exceptions` on a fresh
-  `_s3()` call inside the except clause. *(persistent code defect)*
-- **`test_durable_lease_ticket` stale-leasing (AttunementWeaver)** —
-  deterministic mock-expectation failure; needs one clean-`main` baseline run
-  to confirm classification. *(probably persistent)*
-- **Gitleaks repo-history findings (AttunementWeaver)** — 54 history findings;
-  triage/rotation backlog, not a merge blocker. Staged-file gate is correctly
-  scoped.
-- **Workdir-root state on `cortex-cts`** — mechanism remains after the `ctx/`
-  fix; any future root-context build or ambient-env check trips the same way.
-  *(persistent hazard class — this document is the systemic fix)*
+Initial cross-repo tracker references from the 2026-11-29 audit:
+
+- `arch-pattern-backup/AttunementWeaver#140` — `verify-dependencies` ambient
+  `pip check` → job-created venv *(persistent env defect)*
+- `arch-pattern-backup/AttunementWeaver#141` — `casting_reconciler.py:106`
+  `AttributeError` + `test_durable_lease_ticket` baseline verification
+  *(persistent code defect; sibling 3-site fix landed in
+  `arch-pattern-backup/neural_mesh_canvas#218`)*
 
 ## When the ambient environment is legitimately dirty
 
