@@ -55,10 +55,10 @@ The app-side obligations:
    artifact's identity** (`{'produced_id', 'job_id'}`). The return annotation
    must declare the dict type: temporalio decodes activity results against
    the declared hint, and a `-> None` annotation on a dict-returning activity
-   fails every workflow task on result decode (defect #5).
+   fails every workflow task on result decode (defect #6).
 4. **A coverage predicate** — answers "how would the ledger observe this
    artifact exists?" against the evidence chain — `evidence.produced_id`
-   first, never just the declare-time scope (defect #4: scope and produced
+   first, never just the declare-time scope (defect #5: scope and produced
    identity are different keys).
 
 ### 2.2 Adoption is a maturity ladder, not a flag day
@@ -78,7 +78,7 @@ hold at any tier; T0 alone is worthwhile telemetry.
 doorstep: governed admission obligates the app to have its engine registered
 in the nanny's `SERVICE_ENDPOINTS` with a verifiable probe — otherwise
 `ready` is *silently unreachable* and every attempt burns a readiness
-deadline (defect #2: ollama's `ENDPOINT_VERIFIED` was unreachable for a
+deadline (defect #3: ollama's `ENDPOINT_VERIFIED` was unreachable for a
 month; found only because the plane actually tried to lease). The T3
 checklist gate exists precisely because this failure is silent.
 
@@ -105,9 +105,9 @@ governance loop:
   reaper should have reclaimed them; its absence is a defect signal.
 - **Declared task queue, no polling worker** — the `dead_egress` shape that
   motivated the plane; applies per-app per-queue.
-- **GPU-bound kind, engine absent from `SERVICE_ENDPOINTS`** — defect #2
+- **GPU-bound kind, engine absent from `SERVICE_ENDPOINTS`** — defect #3
   generalized: `ready` unreachable by construction.
-- **`evidence_ref` lacking produced identity post-work** — defect #4's
+- **`evidence_ref` lacking produced identity post-work** — defect #5's
   signature; coverage will defer indefinitely.
 
 These belong in the ratification: a tier claim that fails its check is a
@@ -168,7 +168,7 @@ breach, not a note.
   coverage could never observe the artifact (storyloom#131); (6) activity
   return-type annotation → result-decode failure on every completion
   (storyloom#132).
-- **Replay-heal**: defect #5 froze a workflow mid-run on a draining pod
+- **Replay-heal**: defect #6 froze a workflow mid-run on a draining pod
   executing old code; after the fix rolled, the frozen run resumed under
   new code — persist → evidence-bound coverage → classify → `satisfied`.
   Wrong-code execution → deterministic fence → clean recovery under fixed

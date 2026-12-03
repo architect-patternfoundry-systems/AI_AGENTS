@@ -60,7 +60,7 @@ workflow id.
 |---|---|---|
 | Spec shape | JSON pinned at declare-time | Upstream mutation changing attempted work mid-flight |
 | Output kind | Registered dispatch key | Undispatched rows; unmapped-kind sweep noise |
-| Work activity | Returns `{'produced_id', 'job_id'}`; annotation declares dict | Coverage blindness (defect #4); result-decode freeze (defect #5) |
+| Work activity | Returns `{'produced_id', 'job_id'}`; annotation declares dict | Coverage blindness (defect #5); result-decode freeze (defect #6) |
 | Coverage predicate | Three-valued probe over `evidence.produced_id` → spec → scope | Perpetual defer + re-generation churn |
 
 The work activity creates its own `generation_jobs` row from the *pinned
@@ -103,10 +103,10 @@ is a checklist gate, not a warning.
 | # | Defect | Lesson baked into the contract |
 |---|---|---|
 | 1 | Declared queue, no consumer (`dead_egress`) | Consumer deployment is part of onboarding, step 6 — not an afterthought |
-| 2 | Engine missing from `SERVICE_ENDPOINTS` → `ready` unreachable | T3 gate: verify `ready` flips on a live lease |
-| 3 | 409-dedupe never set `owns_lease` → `serialization_loser` | Dedupe-hit on a unique-per-attempt idempotency key *is* ownership proof |
-| 4 | Scope↔artifact binding gap → coverage blind | Coverage probes `evidence.produced_id` first; scope is the fallback |
-| 5 | No stale-attempt reaper → `attempting` row stranded forever | `ATTEMPT_STALE_S` re-qualification + failure writeback both exist — use them, don't rebuild |
+| 2 | 409-dedupe never set `owns_lease` → `serialization_loser` | Dedupe-hit on a unique-per-attempt idempotency key *is* ownership proof |
+| 3 | Engine missing from `SERVICE_ENDPOINTS` → `ready` unreachable | T3 gate: verify `ready` flips on a live lease |
+| 4 | No stale-attempt reaper → `attempting` row stranded forever | `ATTEMPT_STALE_S` re-qualification + failure writeback both exist — use them, don't rebuild |
+| 5 | Scope↔artifact binding gap → coverage blind | Coverage probes `evidence.produced_id` first; scope is the fallback |
 | 6 | `-> None` annotation on dict-returning activity → decode freeze | Declare the real return type; temporalio validates payloads against it |
 
 ## 6. Verifying adoption
