@@ -77,6 +77,14 @@ governed admission requires the app's engine registered in the nanny
 (`ready` unreachable, attempts burn readiness deadlines), which is why it
 is a checklist gate, not a warning.
 
+**Governed engine deployment shape.** A T3 engine's deployment should be
+Flux-declared *and* carry `kustomize.toolkit.fluxcd.io/reconcile: disabled`
+so the nanny owns the scale subresource — Git owns what the engine *is*,
+the nanny owns whether it's *on* (verified pattern:
+`shared-infra/ollama`, cold-started 0→1 on lease and TTL'd back to 0).
+Do not "fix" the disabled reconcile back on — re-enabling makes Flux and
+the nanny fight over the replica count on every reconcile tick.
+
 ## 4. Onboarding checklist
 
 1. [ ] Add `create_desired_output` at the submit seam — idempotent on
