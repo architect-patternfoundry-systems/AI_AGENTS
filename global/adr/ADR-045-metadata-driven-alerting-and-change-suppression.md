@@ -246,12 +246,12 @@ stateDiagram-v2
 ```
 
 ### 6.1 Pre-Human Automated Runbook Orchestration Guardrails (`firing → auto_remediating`)
-An alert MAY enter `auto_remediating` before waking a human **only if ALL of the following invariants hold**:
-1. **Attested Runbook Link:** `runbook_id` resolves to an active, non-expired `ADR-029` runbook with `execution_mode == automated_verified` and `rule_lifecycle == production`.
+An alert MAY enter `auto_remediating` before waking a human **only if ALL of the following non-negotiable invariants hold** (failing any single check skips straight to human escalation):
+1. **Attested & Fresh Runbook Link (`ADR-029`):** `runbook_id` resolves to an active `ADR-029` runbook with `execution_mode == automated_verified`, `rule_lifecycle == production`, **and** `last_attested_at` newer than the recertification window (**`<= 90 days`**, or stricter per CI criticality). Expired or unverified attestations fail CLOSED to human escalation.
 2. **Fresh CMDB State:** Live `mydatabase.service_management` is reachable (per §4, auto-remediation fails CLOSED on fallback snapshots).
-3. **Class Guardrail:** `alert_class NOT IN ('security', 'data_integrity')` unless the runbook carries an explicit `security_containment_approved` attestation.
-4. **Circuit Breaker & Bounded Execution:** Orchestrated durably via **Temporal (`ADR-036`)** with `max_attempts = 1` per cooldown window (`30m` default) and hard timeout (`5m` default). If the alert re-fires within the cooldown window, the circuit breaker trips immediately to human escalation.
-5. **Context Handoff on Failure:** Any failure, timeout, or post-check mismatch transitions immediately to `escalated` and attaches the Temporal workflow ID, executed steps, and error summary directly into the human notification card so the responder never duplicates work.
+3. **Security & Data-Integrity Guardrail:** Any alert in `alert_class IN ('security', 'data_integrity')` MUST skip straight to human escalation unless the runbook carries an explicit, unexpired `security_containment_approved` attestation.
+4. **Circuit Breaker & Bounded Execution (`ADR-036` Temporal):** Orchestrated durably via **Temporal** with hard timeout (`5m` default) and **`max_attempts = 1`** per cooldown window (`30m` default). A second attempt (`max_attempts = 2` with exponential backoff) is permitted **only** if the attested runbook manifest explicitly declares `idempotent_retry_safe: true`. If the alert re-fires within the cooldown window, the circuit breaker trips immediately to human escalation.
+5. **Mandatory Remediation Transcript Handoff:** On any failure, timeout, abort, or post-check mismatch, the incident transitions immediately to `escalated` and **always attaches the full remediation transcript** (Temporal `workflow_id`, steps attempted, per-step outcomes, and final observed state) directly to the human page payload so the responder never duplicates work.
 
 ### 6.2 Ack & Silence Invariants
 1. **`firing → acked`:** Suppresses further repeat pages and stops the escalation timer while recording active human ownership (`owner`, `acked_at`).
