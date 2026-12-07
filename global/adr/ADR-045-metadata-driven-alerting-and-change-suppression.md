@@ -274,28 +274,61 @@ When a service onboards (`AI_AGENTS/global/new_service_onboarding.md`) or update
 
 ---
 
-## 8. Change & Maintenance Integration (Suppression, RBAC & Break-Glass)
+## 8. Change & Maintenance Integration (Temporal Workflow, Read Model, RBAC & Break-Glass)
 
-### 8.1 Two Suppression Primitives
+### 8.1 Two Suppression Primitives & Single Orchestration Engine
 - **Recurring Maintenance Windows** → Alertmanager **`mute_time_intervals`** (declarative GitOps / OpenTofu).
-- **Time-Bounded Change Records (`CHG-*`, `ADR-031`)** → **Change-to-Silence Controller** calling Alertmanager `/api/v2/silences` + Grafana `/api/annotations`.
+- **Time-Bounded Change Records (`CHG-*`, `ADR-031`)** → **`ChangeSuppressionWorkflow` on Temporal (`ADR-036`)** (`application/apps/change-suppression-worker/`, `temporalio==1.31.0`).
+  - **Single-Engine Rule:** Self-hosted Temporal (already deployed in cluster per `ADR-036`) is the sole durable orchestration engine for time-bounded Change Suppression and future Runbook-First Auto-Remediation—no secondary CronJob reconciler loop is introduced.
+  - **Self-Hosted First, Cloud-Portable:** Workflow and activity definitions contain zero hosting assumptions. Moving from homelab self-hosted Temporal to Temporal Cloud requires only connection environment changes (`TEMPORAL_TARGET`, `TEMPORAL_NAMESPACE`, and `TEMPORAL_API_KEY` or mTLS `TEMPORAL_TLS_CERT_PATH`/`TEMPORAL_TLS_KEY_PATH`).
 
-### 8.2 Blast-Radius Expansion & Hard Guardrails
-1. Reads an attested `ADR-031` Change Plan (`target_cis`, `window_start`, `window_end`, `expected_behavior_envelope`).
-2. Queries `mydatabase.service_management` for inward dependents (`depends_on`, `connects_to`, `hosts`) up to depth `3` (`confidence == attested`).
-3. **Least-Privilege RBAC & Safety Caps:**
-   - Dedicated K8s `ServiceAccount` + scoped tokens limited **strictly** to `POST/DELETE /api/v2/silences` and `POST /api/annotations` (zero access to policies, contact points, or datasources).
-   - Read-only Postgres role on `service_management`; append-only `INSERT` role on `governance_cert.governance_audit_events`.
-   - **Blast-radius cap:** Refuses to create any silence matching `> 25` CIs or unbounded wildcard matchers (`.*`, `.+`) without an explicit signed Accountable (`A`) override.
-   - **Hard `never_silence` invariant:** Every generated silence matcher MUST enforce `alert_class!~"security|data_integrity"`.
-4. **Coordinated Lifecycle:**
-   - **T-15m:** Notifies impacted `user_communities` of scheduled maintenance window.
-   - **`window_start`:** Creates timed Alertmanager Silence (`comment: "CHG-... approved by ..."`), writes `silence_id` back to the Change Record, and creates a Grafana **Region Annotation** (`isRegion: true`, `tags: ["change", "CHG-...", "ci:..."]`).
-   - **Early completion / rollback:** Immediately expires the Silence (`DELETE /api/v2/silences/{id}`) and publishes community "All clear".
+### 8.2 `ChangeSuppressionWorkflow` Contract (`change-suppression-{change_id}`)
+- **Task Queue:** `change-suppression`
+- **Signals (idempotent, recorded in workflow history):**
+  - `mark_in_progress(actor, at_iso, reason)`
+  - `mark_completed(actor, at_iso, reason)` — immediately expires silences, closes annotation, flips read model `active=false`
+  - `mark_rolled_back(actor, at_iso, reason)` — immediately expires silences + emits rollback notice
+  - `cancel(actor, at_iso, reason)` — if received prior to `window.start`, aborts with zero silences created
+- **Queries:** `get_status()`, `get_active_summary()`
+- **Typed Activities (with `dry_run=True` shadow default; policy breaches raise non-retryable `PolicyViolationError`):**
+  1. `expand_blast_radius(change)` — BFS over `confidence == "attested"` edges (`depends_on`, `hosts`, `connects_to`)
+  2. `compile_matchers(change, blast_radius_cis)` — deterministic Alertmanager v2 matchers
+  3. `create_silences(compiled, change)` — `POST /api/v2/silences`
+  4. `expire_silences(silence_ids, dry_run)` — `DELETE /api/v2/silence/{id}`
+  5. `create_or_update_annotation(change, action="open"|"close", annotation_id)` — Grafana Region Annotation
+  6. `send_community_notice(kind="pre"|"start"|"end"|"rollback"|"break_glass", change, blast_radius_cis)`
+  7. `update_read_model(summary, accountable, silence_ids, annotation_ids, dry_run)` — upserts `ops.active_change_suppressions`
+  8. `emit_audit_event(change_id, event_type, actor, detail)` — appends to `governance_cert.governance_audit_events`
 
-### 8.3 Break-Glass Emergency Suppression (`ADR-028`)
-- Triggered only via manual `workflow_dispatch` on `main` (or MFA-attested CLI) requiring `incident_id`, `reason`, and explicit `target_cis`.
-- **Hard limits:** Maximum TTL = **`2h`** (no automatic renewal; any extension requires a second Accountable `A` sign-off), enforces `alert_class!~"security|data_integrity"`, drops a red Grafana Region Annotation, posts to Ops Centre, and logs an immutable audit event. If alerts remain firing on expiry, automatically escalates to the Incident Commander / `owner_group_id`.
+### 8.3 Decoupled Read-Model Contract (`ops.active_change_suppressions`)
+Alert Ingress / Dispatcher (`application/apps/alert-ingress/`) NEVER writes silences or couples to Temporal internals. It performs a fail-open, read-only lookup (`SELECT` only, `connect_timeout=2s`) against Postgres (migration `apps/alert-ingress/migrations/001_active_change_suppressions.sql`):
+
+```sql
+CREATE TABLE IF NOT EXISTS ops.active_change_suppressions (
+    change_id        text PRIMARY KEY,
+    title            text NOT NULL,
+    status           text NOT NULL,
+    active           boolean NOT NULL DEFAULT false,
+    accountable      text NOT NULL,
+    window_start     timestamptz NOT NULL,
+    window_end       timestamptz NOT NULL,
+    target_cis       text[] NOT NULL,
+    blast_radius_cis text[] NOT NULL,
+    silence_classes  text[] NOT NULL,
+    silence_ids      text[] NOT NULL DEFAULT '{}',
+    annotation_ids   bigint[] NOT NULL DEFAULT '{}',
+    updated_at       timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_active_change_suppressions_cis
+    ON ops.active_change_suppressions USING GIN (blast_radius_cis)
+    WHERE active = true;
+```
+
+### 8.4 Non-Negotiable Safety Guardrails & Break-Glass (`ADR-028`)
+- **Blast-Radius & Depth Caps:** Hard caps `max_depth <= 2` and `max_cis <= 25` unless an explicit `accountable_override_reason` is supplied. Unbounded wildcard regexes (`.*`, `.+`) are rejected.
+- **Hard `never_silence` & Watchdog Shield:** Every compiled silence MUST enforce `alert_class!~"data_integrity|fabric|security"` AND `alertname!="Watchdog"`, and is strictly scoped to `cluster` and `env`.
+- **Least-Privilege RBAC:** Worker holds scoped Alertmanager/Grafana tokens restricted to `/api/v2/silences` and `/api/annotations`, read-only CMDB access, write access limited to `ops.active_change_suppressions`, and append-only `INSERT` on `governance_cert.governance_audit_events`.
+- **Break-Glass Emergency Suppression (`type == "emergency_break_glass"`):** Hard maximum TTL = **`2h` (`7200s`)** (rejected non-retryably if exceeded), still enforces `never_silence` + Watchdog shield, drops a Grafana Region Annotation, sends a loud `break_glass` ops notice, and emits an immutable audit event.
 
 ---
 
@@ -325,25 +358,34 @@ Scheduled daily (and post-deploy), emitting append-only findings into `ADR-039`'
 
 ---
 
-## 10. Open Decisions & Future-Proofing (Pre-Launch / Dev Mode)
+## 10. Resolved Decisions, Live Operational Lessons & Implementation Ledger
 
-Two downstream implementation choices are deliberately kept open during pre-launch/dev mode. Because §2.2 freezes the **Alertmanager Webhook Ingress Contract**, either decision can be swapped later with zero changes to Alertmanager routes, inhibition rules, or CMDB schemas.
+### 10.1 Off-Cluster Watchdog / Dead Man's Switch — Implemented (`$0/mo` Cloudflare Worker)
+- **Decision Implemented:** Zero-origin Cloudflare Worker (`pf-alerting-watchdog` at `https://watchdog.patternfoundry.dev`, proxied `AAAA 100::`, OpenTofu module `infrastructure/opentofu/cloudflare/modules/watchdog_worker/`, Free Tier `$0/mo` with `180s` KV debounce keeping writes `<= 36%` of the `1,000/day` KV quota). Live-verified to `consecutive_ok >= 3` with `cluster: "sovereign-cortex"`.
+- **Two Live-Proven Operational Invariants Baked Into Code:**
+  1. **Alertmanager Repeat Cadence (`group_interval: 1m`, `repeat_interval: 4m`):** Live verification proved that inheriting the root `group_interval: 5m` alongside `repeat_interval: 5m` causes Alertmanager to defer repeat checks to the next 5m boundary (`~10–11.5m` observed gap), racing `MAX_SILENCE_SECONDS = 600` (`10m`). Explicitly setting `group_interval: 1m` and `repeat_interval: 4m` on the `Watchdog` route locks actual cadence cleanly to `4m–5m` (`infrastructure#565`).
+  2. **Shared-IP `ntfy.sh` `HTTP 429` Mitigation (Dual-Dispatch Failover):** A live 15-minute programmatic silence drill (`POST /api/v2/silences`) confirmed the Worker detected silence on schedule but surfaced `last_dispatch_error: "http_429"` from unauthenticated `POST` calls to public `https://ntfy.sh` (due to Cloudflare Workers sharing public egress IPs). Hardened in `infrastructure#566` with optional authenticated `NTFY_BEARER_TOKEN`, parallel **`GOOGLE_CHAT_WEBHOOK_URL` dual-dispatch failover**, explicit `429` (`Retry-After`) structured logging, and `last_channel_errors` visibility in `GET /status`.
 
-### 10.1 Off-Cluster Watchdog / Dead Man's Switch Target (Zero-Budget Pre-Launch Options)
-- **Invariant:** Production paging cut-over (Stage 2) requires an off-`cortex` dead man's switch (`ADR-039` Tier-0 resilience). During pre-launch/dev mode, budget is `$0/mo`.
-- **Zero-Budget Candidate Options:**
-  1. **Cloudflare Worker + Cron Trigger + KV (Free Tier: 100k req/day):** Receives `Watchdog` webhook, stamps last-seen timestamp in KV, cron checks age every `5m` and posts directly to `ntfy.sh` / Gmail webhook if stale `> 10m`. Managed in existing `infrastructure/opentofu/cloudflare/` with zero new vendor accounts.
-  2. **Healthchecks.io Free Tier:** Up to 20 free checks, native dead-man's-switch semantics, direct `ntfy`/email/Google Chat integrations, zero code to maintain.
-  3. **GitHub Actions Scheduled Check:** Lowest isolation (subject to GitHub Actions jitter), acceptable only as a temporary dev fallback.
+### 10.2 Downstream Execution Layer: Evolution Path (`A → C → optional B`)
+Because §2.2 freezes the **Alertmanager Webhook Ingress Contract (`v1-alerts.schema.json`)**, downstream components evolve without touching Alertmanager policies:
+1. **Stage 1–2 (Implemented — `application#379`, `#380`):** Lean Sovereign Alert Ingress / Dispatcher (`apps/alert-ingress/`, `DISPATCH_MODE=dry_run` default, CMDB `15m` snapshot fallback, Loom-pattern `aud="alert-action"` signed Ack callbacks, fail-open `ops.active_change_suppressions` reader).
+2. **Stage 2–3 (Implemented — `application#381`):** Temporal (`ADR-036`) `ChangeSuppressionWorkflow` (`apps/change-suppression-worker/`) + future `ADR-029` Runbook-First Auto-Remediation workflows sharing the same Temporal worker infrastructure.
+3. **Stage 4 (Optional):** Point human shift escalation to self-hosted GoAlert or Grafana OnCall if multi-person rotating shift calendars grow complex.
 
-### 10.2 Downstream Execution Layer: Lean Dispatcher vs. On-Call Engine vs. Runbook-First Orchestrator
-| Dimension | A. Lean Sovereign Dispatcher (`ops.alert_incidents`) | B. Self-Hosted On-Call (Grafana OnCall / GoAlert) | C. Temporal (`ADR-036`) Runbook-First Orchestrator → A or B |
-|---|---|---|---|
-| **Best fit** | Pre-launch / solo or small team (`1–4` operators), minimal RAM footprint on `cortex` | Multi-person rotating shifts, calendar overrides, mobile push apps | Mature self-healing operations: run attested `ADR-029` runbooks before waking humans |
-| **Operational overhead** | Very low (~1 lightweight pod + Postgres table) | Medium–High (extra stateful app, Celery/RabbitMQ or GoAlert DB, UI RBAC) | Medium (reuses existing `temporal-server` in cluster per `ADR-036`) |
-| **CMDB & Community fit** | Native (`service_management` hydration + `community_status.tmpl` + opt-in subscriptions in one place) | Weak on custom CMDB hydration & user-community translation (still needs a thin sidecar/webhook) | Strongest: Temporal workflow owns hydration, bounded remediation, circuit-breaker, and audit before handing off to human escalation |
-| **Escalation schedules** | Simple static primary → secondary → owner chain | Full shift calendars, holidays, round-robin, SMS/voice | Delegates human shift scheduling cleanly to A (now) or B (later) |
-| **Recommended staging** | **Stage 1–2 default** (lightweight, zero extra infra) | **Optional Stage 4 upgrade** when team/rotations grow | **Stage 3+ evolution** behind the same §2.2 webhook ingress contract |
+### 10.3 Implementation Traceability Ledger (Pre-Ratification Evidence)
+| Artifact | Repository / PR | Status |
+|---|---|---|
+| Stage 0 Scaffold, `v1-alerts.schema.json` & `amtool v0.27.0` CI | `infrastructure#559` | Merged |
+| `$0/mo` Cloudflare Watchdog Worker Module (`v5.25.0`) | `infrastructure#560` | Merged |
+| Stage 1 Shadow Route Tree & 22-Case `amtool` Fixture Matrix | `infrastructure#561` | Merged |
+| Feature-Gated `envs/prod` Watchdog Wiring (`watchdog.patternfoundry.dev`) | `infrastructure#562` | Merged |
+| Deterministic Inhibition Compiler & Live `T10`–`T14` Alertmanager CI | `infrastructure#563` | Merged |
+| Live Alertmanager `Watchdog` Heartbeat + `externalLabels` | `infrastructure#564` | Merged & Live |
+| Watchdog `group_interval: 1m` / `repeat_interval: 4m` Cadence Fix | `infrastructure#565` | Merged & Live |
+| Watchdog Google Chat Dual-Dispatch & `429` Awareness | `infrastructure#566` | Merged |
+| Lean Alert Ingress / Dispatcher (`apps/alert-ingress/`) | `application#379` | Merged |
+| Piece 1: `ops.active_change_suppressions` Migration & `ActiveChangeLookup` | `application#380` | Merged |
+| Piece 2: Temporal `ChangeSuppressionWorkflow` & Time-Skipping Tests | `application#381` | Merged |
 
 ---
 
