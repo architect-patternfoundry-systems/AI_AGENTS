@@ -38,8 +38,9 @@ This document tracks all Architectural Decision Records (ADRs) in the AI_AGENTS 
 | ADR-042 | Canonical Linkage Materialization Semantics | Earmarked — pending renumber of branch `adr/041-linkage-materialization` (dual-claimed 041; first-merged wins per ADR_NUMBERING.md) | 2026-09-24 | Platform Team | Governance |
 | ADR-043 | Verified Credential Resolution for Platform Storage Clients | Proposed (branch `feature/adr-043-verified-credential-fallback`) | 2026-11-14 | Platform Team | Security |
 | ADR-044 | Boundary Error Contracts — Structured Facts over Producer Retry Policy | Proposed (branch `docs/adr-044-error-contracts`) | 2026-11-19 | Platform Team | Observability |
+| ADR-045 | Metadata-Driven Alerting, CMDB-Governed Routing, and Attested Change Suppression | Proposed (Draft — branch `docs/adr-045-metadata-driven-alerting`) | 2026-12-07 | Platform Team | Observability |
 
-> **Next free: ADR-045** (043 claimed on `feature/adr-043-verified-credential-fallback`; 044 claimed on `docs/adr-044-error-contracts`). Numbers are allocated only by a merged row in this
+> **Next free: ADR-046** (043 claimed on `feature/adr-043-verified-credential-fallback`; 044 claimed on `docs/adr-044-error-contracts`; 045 claimed on `docs/adr-045-metadata-driven-alerting`). Numbers are allocated only by a merged row in this
 > table — see `ADR_NUMBERING.md` for the full allocation policy, tiebreak rules,
 > and repo-local series (`INFRA-ADR-*`) guidance.
 
@@ -82,7 +83,7 @@ entry above; suffix rows exist for cross-reference disambiguation only.
 
 ## Document Control
 
-**Version:** 1.4
-**Last Updated:** September 24, 2026
+**Version:** 1.5
+**Last Updated:** December 7, 2026
 **Next Review:** Monthly
 **Maintained By:** AI_AGENTS Governance Team
