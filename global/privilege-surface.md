@@ -9,9 +9,9 @@ not permanent by default.
 
 | Capability | Mechanism | Owner | Justification | Review by |
 |---|---|---|---|---|
-| `docker` group membership | `docker run --privileged -v /:/h` → host root | cortex (operator: ratwalster) | Container builds and Docker-based workflows run as this user | 2026-03-16 (quarterly, with credential rotation review) |
-| Cluster-admin kubeconfig | `~/.kube/config` → `kubectl auth can-i '*' '*'` = yes; privileged pod → node root | cortex (operator: ratwalster) | Deploys, cluster ops, debugging via kubectl | 2026-03-16 (quarterly) |
-| `gpu-evictor` NOPASSWD | `/etc/sudoers.d/storyloom-steward` | gpu-evictor service | Single-command scoped grant; acceptable shape | 2026-03-16 (quarterly) |
+| `docker` group membership | `docker run --privileged -v /:/h` → host root | cortex (operator: ratwalster) | Container builds and Docker-based workflows run as this user | 2027-03-16 (quarterly, with credential rotation review) |
+| Cluster-admin kubeconfig | `~/.kube/config` → `kubectl auth can-i '*' '*'` = yes; privileged pod → node root | cortex (operator: ratwalster) | Deploys, cluster ops, debugging via kubectl | 2027-03-16 (quarterly) |
+| `gpu-evictor` NOPASSWD | `/etc/sudoers.d/storyloom-steward` | gpu-evictor service | Single-command scoped grant; acceptable shape | 2027-03-16 (quarterly) |
 
 Broader `cortex ALL=(ALL) NOPASSWD:ALL` (`/etc/sudoers.d/foundry-identities`)
 was removed 2026-12-16 — see removal runbook below.
