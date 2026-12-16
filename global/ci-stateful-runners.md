@@ -24,6 +24,17 @@ Observed instances:
 - `verify-dependencies` permanently red because `pip check` validates the
   runner's ambient site-packages (broken `torch`→setuptools,
   `twine`→rich resolution), not the project's environment.
+- Interpreter chimera (2026-12-16, cortex runner): `setup-python` toolcache
+  binaries ship `RUNPATH=/opt/hostedtoolcache/...` — the layout of
+  GitHub-hosted runners. With the toolcache living at
+  `_work/_tool/` and no `/opt/hostedtoolcache`, the loader silently fell
+  back to the system `libpython3.12.so.1.0` (3.12.3) while `sys.base_prefix`
+  served the 3.12.14 stdlib/extensions. The chimera mostly worked but
+  segfaulted `json.loads` on malformed input. Any unexplained crash or
+  flaky job on a self-hosted runner may share this cause. Fix:
+  `/opt/hostedtoolcache` symlink → `_work/_tool` (persisted via
+  `/etc/tmpfiles.d/hostedtoolcache.conf`), plus a CI guard step asserting
+  interpreter/libpython coherence.
 
 The fixes that hold treat the mechanism, not the instance.
 
@@ -67,6 +78,14 @@ The fixes that hold treat the mechanism, not the instance.
    gitignored and include a provenance header + regeneration command pointing
    back to the authoritative encrypted store. Never hand-maintain it as a
    primary source of truth. *(Observed during tofu-state repair.)*
+9. **Toolchain binaries MUST resolve their own libraries.** Cached tools
+   carrying absolute `RUNPATH`s built for a different host layout
+   (`/opt/hostedtoolcache`, GitHub-hosted paths) silently fall back to
+   system libraries — a version chimera that degrades instead of failing.
+   Verify `ldd` resolves `lib<tool>` inside the toolcache, keep
+   `/opt/hostedtoolcache` → `_work/_tool` symlinked declaratively
+   (`tmpfiles.d`), and add an early CI guard that fails on
+   interpreter/library version skew.
 
 ## Failure classification discipline
 
