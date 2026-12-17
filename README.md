@@ -24,6 +24,7 @@ AI_AGENTS/
 │   ├── gitops-live-state-discipline.md  # Flux ownership, waitable blocks, stale-name hazards
 │   ├── secrets-lifecycle.md     # sops+age sealing, scoped credentials, .env artifacts
 │   ├── repo-local-declarations.md # Per-repo convention dimensions + fallbacks
+│   ├── agent-base-freshness.md  # Pre-edit base freshness + worktree hygiene rules
 │   └── adr/                     # Architectural Decision Records
 │       ├── ADR-013-drop-folder-worker.md
 │       ├── ADR-014-ingestion-gateway.md
