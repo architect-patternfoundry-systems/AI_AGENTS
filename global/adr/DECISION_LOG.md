@@ -38,8 +38,9 @@ This document tracks all Architectural Decision Records (ADRs) in the AI_AGENTS 
 | ADR-042 | Canonical Linkage Materialization Semantics | Earmarked — pending renumber of branch `adr/041-linkage-materialization` (dual-claimed 041; first-merged wins per ADR_NUMBERING.md) | 2026-09-24 | Platform Team | Governance |
 | ADR-043 | Verified Credential Resolution for Platform Storage Clients | Proposed (branch `feature/adr-043-verified-credential-fallback`) | 2026-11-14 | Platform Team | Security |
 | ADR-044 | Boundary Error Contracts — Structured Facts over Producer Retry Policy | Proposed (branch `docs/adr-044-error-contracts`) | 2026-11-19 | Platform Team | Observability |
+| ADR-046 | Metered Hosted Compute — Self-Hosted Primary with Guarded Break-Glass | Proposed (branch `docs/adr-046-metered-ci-compute`; first implementation: infrastructure PR #638) | 2026-12-21 | Platform Team | Infrastructure |
 
-> **Next free: ADR-045** (043 claimed on `feature/adr-043-verified-credential-fallback`; 044 claimed on `docs/adr-044-error-contracts`). Numbers are allocated only by a merged row in this
+> **Next free: ADR-047** (043 claimed on `feature/adr-043-verified-credential-fallback`; 044 claimed on `docs/adr-044-error-contracts`; 045 claimed on `docs/adr-045-metadata-driven-alerting`; 046 claimed on `docs/adr-046-metered-ci-compute`). Numbers are allocated only by a merged row in this
 > table — see `ADR_NUMBERING.md` for the full allocation policy, tiebreak rules,
 > and repo-local series (`INFRA-ADR-*`) guidance.
 
