@@ -53,6 +53,7 @@ governance.change_templates (
     version          int,
     rubric_inputs    jsonb,         -- tier selections → deterministic score
     computed_score   int,
+    hard_pregates    text[],        -- alters_permissions | overwrites_manual_edits → permanently CANDIDATE
     status           text,          -- CANDIDATE | STANDARD | DEMOTED | COOLDOWN
     profile          text,          -- fast_time_back | low_surprise
     cooldown_until   timestamptz,
@@ -61,13 +62,18 @@ governance.change_templates (
 );
 governance.change_runs (
     run_id, template_id, version, started_at, finished_at,
-    outcome              text,      -- clean | failed | demoted_mid_run
+    outcome              text,      -- attested_clean | attested_failed | verified_clean | verified_failed | demoted_mid_run
+    attested_by          text,      -- executing agent/runner identity
+    verified_by          text,      -- independent checker identity (null = unverified)
     mttr_min             numeric,
-    evidence_ref         text       -- artifact path / run URL — required
+    evidence_ref         text       -- functional-check artifact — required for verified_*
 );
 governance.demotions (
     template_id, version, demoted_at, trigger, root_cause,
     rollback_executed bool, cooldown_days, fix_and_check_added text
+);
+governance.running_hot (
+    flag_id, set_by, set_at, reason, cleared_at  -- cleared_at null = active
 );
 ```
 
@@ -80,8 +86,8 @@ Three endpoints, all authenticated and audit-logged:
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /v1/change/precheck` | `{template_id, version, context}` → `STANDARD` / `CANDIDATE(hitl)` / `BLOCKED(reason, reentry_owner, cooldown_until)` |
-| `POST /v1/change/record-run` | Append a run outcome + evidence ref; may trigger auto-demotion |
+| `POST /v1/change/precheck` | `{template_id, version, parameters_hash, context}` → `STANDARD` / `CANDIDATE(hitl)` / `BLOCKED(reason, reentry_owner, cooldown_until)` — binds the decision to the parameter set (§2.5) |
+| `POST /v1/change/record-run` | Append a run outcome + evidence ref; `verified_*` outcomes require independently resolvable evidence (§2.6); may trigger auto-demotion |
 | `POST /v1/change/demote` | Force demotion with trigger + root cause; sets cooldown |
 
 Scoring is computed from `rubric_inputs` at template registration — the
@@ -109,14 +115,57 @@ Every evaluation failure resolves to `BLOCKED`, never a default "allow":
 | Unknown template ID or version | `BLOCKED` — unrated changes are not standard |
 | Version mismatch vs registered | `BLOCKED` — qualification is per-version; a modified script is a new version |
 | Template in cooldown | `BLOCKED` + `cooldown_until` + `reentry_owner` |
-| Running Hot (incident/rotation active — queried at decision time, not cached) | `CANDIDATE` — HITL token required regardless of score |
+| Running Hot flag set (queried at decision time, not cached) | `CANDIDATE` — HITL token required regardless of score |
 | Run-evidence unreadable / count unavailable | `BLOCKED` — never default to zero failures |
-| Score ≥ profile threshold AND clean-run floor met AND no overrides | `STANDARD` |
+| Hard pre-gate flags on the template (`alters_permissions`, `overwrites_manual_edits`) | `CANDIDATE` **permanently** — always-HITL; cannot promote to `STANDARD` regardless of score or run count (the `bulk-role-permission-update` archetype) |
+| Score ≥ profile threshold AND verified clean-run floor met AND no overrides | `STANDARD` |
 
 `CANDIDATE` decisions carry a `hitl_token` issuance path; `BLOCKED` carries
 the machine-readable reason vocabulary per ADR-044.
 
-### 2.5 Reuse as the SPC evidence gate
+**Running-Hot flag ownership.** `governance.running_hot` is an explicit flag
+row (set_by, set_at, reason, cleared_at), never inferred from alert silence.
+The incident process (declared by the on-call Platform Team member) sets and
+clears it; the `credential-rotation-worker` sets it automatically for the
+duration of every rotation window, and the DR-declaration path sets it for
+DR events. It may be asserted but never ignored — no self-clearing on the
+setter's behalf other than the owning process.
+
+**HITL token issuer.** `hitl_token` is issued by the existing app
+session/auth plane — a human approval through the authenticated UI mints a
+short-lived, single-use, template-scoped token recorded against the
+precheck decision. No separate approval service in this rollout.
+
+### 2.5 Runner isolation and credential containment
+
+The gate answers *may this run*; a **runner** answers *who may run it*.
+Target model: agents submit `(template_id, version, parameters)` to a
+runner service that alone holds the change-execution write credential, is
+not a member of any template-administration role, and cannot modify
+templates, rubric weights, or the run record. Agents hold no direct DB
+write credentials for gated surfaces.
+
+This rollout ships the decision gate (§2.1–2.4) with the runner contract as
+part of the API surface: `precheck` accepts and binds a `parameters` hash so
+a future runner can only execute what was decided on. **Closing the
+`kubectl exec` / superuser bypass — revoking agent superuser access,
+scoping `kubectl exec`, and moving execution behind the runner — is an
+explicit follow-on dependency, tracked as the enforcement completion
+criterion.** Until it lands, the gate is behavioral: this ADR is honest
+that precheck-first adoption is required but not yet mechanically enforced.
+
+### 2.6 Independent evidence verification
+
+The "no complaints ≠ verification" rule is enforced structurally:
+`change_runs.outcome` splits into **`attested`** (the executing agent's
+self-report — recorded for audit, never counts toward STANDARD) and
+**`verified`** (runner/independent check against actual downstream state —
+the only value that increments clean-run counts). `record-run` rejects
+`verified` submissions lacking an `evidence_ref` that resolves to a
+functional-check artifact (timing drift measurement, restored-readback hash,
+grant-effective probe — not exit code 0).
+
+### 2.7 Reuse as the SPC evidence gate
 
 The service is intentionally generic: **evidence in → threshold evaluation →
 decision + audit ref out**. The change rubric is the first policy plugged in.
@@ -151,11 +200,10 @@ machinery rather than new services.
 **Negative / costs**
 - New service + schema + MCP server to operate; the gateway adds a hop to
   every gated change.
-- Adoption is behavioral: agents must call `change.precheck` — enforcement
-  depends on the MCP surface being the *only* convenient path, and on
-  templates existing for the ops we actually run. A template-less change is
-  `BLOCKED`, which is correct but will feel like friction until coverage
-  grows.
+- Adoption is behavioral until the §2.5 follow-on lands: agents must call
+  `change.precheck`, and nothing yet stops a `kubectl exec` / superuser
+  path around the gate. A template-less change is `BLOCKED`, which is
+  correct but will feel like friction until template coverage grows.
 - SPC chart computation (p-chart/XmR limits) is deferred to a follow-on —
   this ADR delivers the evidence substrate and the gate, not the analytics.
 
@@ -181,16 +229,36 @@ machinery rather than new services.
    `.devin/mcp_config.json` (shared, non-secret config) per ADR-030.
 5. First gated change: re-run the `lyrics_json_snapshots` grant fix through
    `change.precheck` under template `rotation-snapshot-grant-v1` — the very
-   change whose cooldown expired — as the conformance test.
+   change whose cooldown expired — as the conformance test. **Expected
+   outcome is explicitly `BLOCKED` or `CANDIDATE`**: in the seed data the
+   template is `Ready for Re-Review` — cooldown expired, not re-promoted —
+   and must remain gated until `reentry_owner` (Database Admin Lead)
+   completes re-review and signs off re-entry. A `STANDARD` decision here
+   is a conformance failure, not a shortcut.
+6. Follow-on (enforcement completion criterion, §2.5): revoke agent
+   superuser/`kubectl exec` DB paths; move gated execution behind the
+   runner holding the sole write credential.
 
-## 6. Open questions
+## 6. Resolved during review
 
-- Where does Running-Hot state live — a dedicated flag the incident process
-  sets, or derived from Grafana alert state at query time? (Prefer explicit
-  flag: incident state shouldn't be inferable only by alert silence.)
-- HITL token issuer: piggyback on the existing session/auth plane or a
-  dedicated approval action? Needs the governance_api owner's input.
-- Should `change.record` be called by the *executing* agent (self-report,
-  gameable) or by an independent runner that verifies evidence before
-  counting a run as clean? The rubric's "No complaints only is not
-  verification" rule pushes toward evidence-verified counting.
+- **Running-Hot flag source (Q1, resolved)** — explicit
+  `governance.running_hot` flag, §2.4: set/cleared by the incident process;
+  auto-set by `credential-rotation-worker` for rotation windows and by the
+  DR-declaration path for DR events. Never inferred from alert silence.
+- **HITL token issuer (Q2, resolved)** — the existing app session/auth
+  plane mints short-lived, single-use, template-scoped tokens on human
+  approval, §2.4. No separate approval service in this rollout.
+- **Self-reported outcomes (Q3, resolved)** — §2.6: `attested` outcomes are
+  audit-only; only independently `verified` outcomes with a resolvable
+  functional-check `evidence_ref` increment clean-run counts.
+- **Hard pre-gates (resolved)** — §2.4: `alters_permissions` /
+  `overwrites_manual_edits` templates are permanently `CANDIDATE`
+  (always-HITL), score-independent.
+
+## 7. Open questions
+
+- Evidence-verifier mechanics: which component performs the independent
+  check for each template family (per-template verifier plugins vs. a
+  generic probe DSL), and who owns writing them.
+- Whether demotion-trigger evaluation (SPC limit breaches, §2.7) runs
+  inline in `record-run` or as a scheduled sweep.
