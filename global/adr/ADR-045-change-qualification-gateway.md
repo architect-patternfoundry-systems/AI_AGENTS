@@ -4,6 +4,7 @@
 * **Date**: 2026-12-23
 * **Decides**: How the candidate→standard change rubric becomes an operational gate — a queryable decision service behind an API gateway, surfaced to agents as MCP tools, deny-by-default on any lookup failure, reusable as the evidence gate for statistical process control governance
 * **Related**: ADR-028 (Service Delivery and Break-Glass Recovery), ADR-030 (MCP Infrastructure Layer), ADR-031 (Change Impact and Stakeholder Governance), ADR-037 (Credential Rotation Lifecycle), ADR-038 (Credential Discovery and Enrollment), ADR-044 (Boundary Error Contracts)
+* **Companion**: `ADR-045-companion-research-register.md` — OQ-01–OQ-21 research register, tiered blockers, H7/H8 hypotheses
 
 ---
 
@@ -65,8 +66,9 @@ governance.change_runs (
     outcome              text,      -- attested_clean | attested_failed | verified_clean | verified_failed | demoted_mid_run
     attested_by          text,      -- executing agent/runner identity
     verified_by          text,      -- independent checker identity (null = unverified)
+    execution_identity_hash text,   -- §2.5: env+schema+identity+image+deps+flags+targets
     mttr_min             numeric,
-    evidence_ref         text       -- functional-check artifact — required for verified_*
+    evidence             jsonb      -- typed contract (§2.6) — required for verified_*
 );
 governance.demotions (
     template_id, version, demoted_at, trigger, root_cause,
@@ -87,12 +89,13 @@ already exist. Agents get no direct grants; the API is the only write path.
 
 ### 2.2 API surface (behind the gateway)
 
-Three endpoints, all authenticated and audit-logged:
+Four endpoints, all authenticated and audit-logged:
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /v1/change/precheck` | `{template_id, version, parameters_hash, context}` → `STANDARD` / `CANDIDATE(hitl)` / `BLOCKED(reason, reentry_owner, cooldown_until)` — binds the decision to the parameter set (§2.5) |
-| `POST /v1/change/record-run` | Append a run outcome + evidence ref; `verified_*` outcomes require independently resolvable evidence (§2.6); may trigger auto-demotion |
+| `POST /v1/change/precheck` | `{template_id, version, execution_identity, context}` → `STANDARD(execution_grant)` / `CANDIDATE(hitl)` / `BLOCKED(reason, reentry_owner, cooldown_until)` / `PROHIBITED` — binds the decision to the full execution identity (§2.5) |
+| `GET /v1/change/status?template_id=` | Read surface behind `change.status`: current status, score, verified-run count vs profile floor, cooldown state, re-entry owner/sign-off |
+| `POST /v1/change/record-run` | Append a run outcome + typed evidence object; `verified_*` outcomes require an independent verifier and a complete evidence contract (§2.6); may trigger auto-demotion |
 | `POST /v1/change/demote` | Force demotion with trigger + root cause; sets cooldown |
 
 Scoring is computed from `rubric_inputs` at template registration — the
@@ -108,7 +111,7 @@ Per ADR-030 Tier 2, a `change-governance` MCP server wraps the API:
 | `change.precheck` | `/precheck` | Call **before** executing any mutating change; the returned decision is binding |
 | `change.record` | `/record-run` | Call **after** each run with outcome + evidence ref |
 | `change.demote` | `/demote` | Call on late-discovered problems; starts the cooldown clock |
-| `change.status` | read endpoint | Inspect a template's standing before proposing work |
+| `change.status` | `GET /status` | Inspect a template's standing before proposing work |
 
 ### 2.4 Fail-closed contract
 
@@ -123,7 +126,18 @@ Every evaluation failure resolves to `BLOCKED`, never a default "allow":
 | Running Hot flag set (queried at decision time, not cached) | `CANDIDATE` — HITL token required regardless of score |
 | Run-evidence unreadable / count unavailable | `BLOCKED` — never default to zero failures |
 | Hard pre-gate flags on the template (`alters_permissions`, `overwrites_manual_edits`) | `CANDIDATE` **permanently** — always-HITL; cannot promote to `STANDARD` regardless of score or run count (the `bulk-role-permission-update` archetype) |
-| Score ≥ profile threshold AND verified clean-run floor met AND no overrides | `STANDARD` |
+| Operation on the prohibited registry (§2.4 below) | `PROHIBITED` — **no execution path at all**; no token, no override |
+| Score ≥ profile threshold AND verified clean-run floor met AND no overrides | `STANDARD` + short-lived `execution_grant` (§2.5) |
+
+**Permanently-HITL vs. prohibited — the boundary.** `CANDIDATE` permanently
+means *permitted with a human token*: the operation may run, but a person
+must approve each instance. `PROHIBITED` means *never through this system*:
+no score, run count, or token unlocks it. The prohibited registry covers
+operations that are definitionally illegitimate — direct mutation of
+`governance.*` tables outside the service path, execution bypassing the
+runner once §2.5 lands, template or weight modification outside the
+registration path — and is itself a governed object (mutating it is a
+policy change under OQ-21, see companion register).
 
 `CANDIDATE` decisions carry a `hitl_token` issuance path; `BLOCKED` carries
 the machine-readable reason vocabulary per ADR-044.
@@ -151,24 +165,69 @@ templates, rubric weights, or the run record. Agents hold no direct DB
 write credentials for gated surfaces.
 
 This rollout ships the decision gate (§2.1–2.4) with the runner contract as
-part of the API surface: `precheck` accepts and binds a `parameters` hash so
-a future runner can only execute what was decided on. **Closing the
-`kubectl exec` / superuser bypass — revoking agent superuser access,
-scoping `kubectl exec`, and moving execution behind the runner — is an
-explicit follow-on dependency, tracked as the enforcement completion
+part of the API surface. Two bindings make the contract real:
+
+**Execution identity (OQ-03).** `precheck` accepts `execution_identity` and
+binds the decision to its hash — not just raw parameters, but the full
+identity of the change: target environment, target DB/schema, execution
+identity (agent/runner principal), script or container image digest,
+dependency versions, feature flags, and target resource IDs. A
+`STANDARD` decision for one identity conveys nothing about a materially
+different one; an agent cannot qualify `grant to cortex_db_admin` and
+execute `grant to PUBLIC`.
+
+**Decision staleness (OQ-02).** A `STANDARD` decision returns a short-lived,
+single-use `execution_grant` bound to `decision_id` +
+`execution_identity_hash` (TTL on the order of minutes, not sessions). The
+runner consumes it atomically at run time; consumption re-evaluates
+`running_hot` and template status *at consume time*, so a decision made
+stale by an incident flag or a demotion between precheck and execution is
+refused and the agent must re-precheck. Concurrent consume attempts resolve
+to exactly one winner.
+
+**Closing the `kubectl exec` / superuser bypass — revoking agent superuser
+access, scoping `kubectl exec`, and moving execution behind the runner — is
+an explicit follow-on dependency, tracked as the enforcement completion
 criterion.** Until it lands, the gate is behavioral: this ADR is honest
 that precheck-first adoption is required but not yet mechanically enforced.
+Correspondingly, a `STANDARD` decision + unconsumed grant is **not** proof
+that any execution was gated — it is a decision record, and claims of gated
+execution require both the grant-consumption record and the run's
+`execution_identity_hash` matching the decision.
 
 ### 2.6 Independent evidence verification
 
 The "no complaints ≠ verification" rule is enforced structurally:
 `change_runs.outcome` splits into **`attested`** (the executing agent's
 self-report — recorded for audit, never counts toward STANDARD) and
-**`verified`** (runner/independent check against actual downstream state —
-the only value that increments clean-run counts). `record-run` rejects
-`verified` submissions lacking an `evidence_ref` that resolves to a
-functional-check artifact (timing drift measurement, restored-readback hash,
-grant-effective probe — not exit code 0).
+**`verified`** (independent check against actual downstream state — the
+only value that increments clean-run counts).
+
+**Verifier independence (OQ-04).** `verified_by` must differ from
+`attested_by` in **both identity and execution context** — a different
+principal and a different process/container/host, so a correlated failure
+(the producer's bug also corrupting its own checker) can't mint a clean
+run. Verification artifacts are immutable once written and must be
+reproducible by a third party from the same inputs.
+
+**Typed evidence contract (OQ-07).** `evidence` is not a resolvable path —
+it's an integrity-checked object:
+
+```json
+{
+  "artifact_id": "...", "artifact_type": "timing_drift|readback_hash|grant_probe|...",
+  "subject": "...", "template_version": 2,
+  "execution_identity_hash": "...", 
+  "producer_identity": "...", "verifier_identity": "...",
+  "observed_at": "...", "result": "...", "provenance": "...",
+  "integrity_digest": "sha256:..."
+}
+```
+
+`record-run` rejects `verified_*` submissions whose evidence contract is
+incomplete, whose `verifier_identity` fails the independence check, or
+whose `integrity_digest` doesn't verify — exit code 0 is not an
+`artifact_type`.
 
 ### 2.7 Reuse as the SPC evidence gate
 
@@ -188,6 +247,12 @@ New policy families (backup verification, rotation health, data-quality
 gates) register as new template namespaces against the same run/demotion
 machinery rather than new services.
 
+SPC breaches become **automatic** demotion triggers only after the sampling
+assumptions (independence, varying sample sizes, zero-failure intervals,
+per-profile confidence calibration — OQ-15–OQ-20 in the companion register)
+are validated; until then limit breaches surface as review signals, not
+automatic state changes.
+
 ### 2.8 Demotion Review & Re-Entry Protocol (Just Culture & Local Rationality)
 
 Demotion starts a time-boxed cooldown owned by `reentry_owner` (§2.1, §2.7).
@@ -203,9 +268,9 @@ Before judging the outcome, inspect the decision from *inside* the
 execution context at the time:
 
 - **Inspect `precheck_snapshot` & `change_runs`:** What `rubric_inputs`,
-  `computed_score`, `parameters_hash`, context, and `governance.running_hot`
-  state were visible when `change.precheck` ran?
-- **Review `attested_by` vs. `verified_by` & `evidence_ref`:** What signals
+  `computed_score`, `execution_identity_hash`, context, and
+  `governance.running_hot` state were visible when `change.precheck` ran?
+- **Review `attested_by` vs. `verified_by` & `evidence`:** What signals
   did the executing agent/runner see that made the action look clean or
   safe at the time?
 - **Answer the systemic question:** *"How did our system allow this to
@@ -234,17 +299,40 @@ Record `just_culture_class` on `governance.demotions` and ensure
 #### 3. Verify Anti-Theater & Re-Entry Gate
 
 - **Functional check added:** Confirm `fix_and_check_added` includes an
-  independently verifiable `evidence_ref` (not "no complaints" or exit code
+  independently verifiable `evidence` contract (not "no complaints" or exit code
   0) so defects cannot be swallowed quietly.
 - **Version bump & sign-off:** Confirm whether the fix requires a new
   template version (v1 → v2, resetting clean-run counts) and record
   `reentry_signed_by` / `reentry_signed_at` before lifting the gate.
+- **Re-entry restores `CANDIDATE`, not `STANDARD`:** sign-off alone clears
+  the demotion state; `STANDARD` is re-earned through fresh `verified`
+  clean runs against the (possibly new) version. `reentry_owner` may
+  delegate to a second named owner recorded on the demotion row — the
+  delegation itself is audit-logged.
 
 *(Note: `precheck_snapshot` captures the `POST /v1/change/precheck` context
 and `governance.running_hot` state at execution time — populated by the
 service from the stored precheck record, never caller-supplied, per the
 same "computed, not asserted" rule as scoring — while `change_runs`
-already preserves `attested_by`, `verified_by`, and `evidence_ref`.)*
+already preserves `attested_by`, `verified_by`, and `evidence`.)*
+
+### 2.9 Governing the Governor (OQ-21)
+
+Rubric weights, profile thresholds, hard pre-gates, verifier requirements,
+the prohibited registry, and policy versions are **governed objects**, not
+service configuration. The invariant:
+
+> *An agent may propose changes to governance policy, but cannot
+> unilaterally authorize, activate, or retrospectively apply changes to the
+> policy governing its own execution.*
+
+Concretely: policy mutations flow through the same gate as any change —
+registered as a dedicated template family (`governance-policy-change`),
+permanently `CANDIDATE` by hard pre-gate, requiring `hitl_token` from the
+human auth plane. Policy versions are append-only (no in-place edits), and
+decisions record the policy version they were evaluated under — so a
+later policy change never retroactively reinterprets a historical
+`STANDARD`.
 
 ## 3. Consequences
 
@@ -287,7 +375,10 @@ already preserves `attested_by`, `verified_by`, and `evidence_ref`.)*
    the lesson that motivated this ADR.
 3. Implement the FastAPI service behind the gateway; deny-by-default
    middleware; seed the four rubric templates + three demotion events
-   verbatim from `candidate_to_standard_rubric-v3.xlsx`.
+   verbatim from `candidate_to_standard_rubric-v3.xlsx` — each seeded row
+   records its rubric version (`v3.0`) and source provenance so later
+   scoring-engine versions can distinguish inherited qualification from
+   natively-computed qualification.
 4. Ship the `change-governance` MCP server; register in
    `.devin/mcp_config.json` (shared, non-secret config) per ADR-030.
 5. First gated change: re-run the `lyrics_json_snapshots` grant fix through
@@ -313,12 +404,18 @@ already preserves `attested_by`, `verified_by`, and `evidence_ref`.)*
   approval, §2.4. No separate approval service in this rollout.
 - **Self-reported outcomes (Q3, resolved)** — §2.6: `attested` outcomes are
   audit-only; only independently `verified` outcomes with a resolvable
-  functional-check `evidence_ref` increment clean-run counts.
+  functional-check `evidence` contract increment clean-run counts.
 - **Hard pre-gates (resolved)** — §2.4: `alters_permissions` /
   `overwrites_manual_edits` templates are permanently `CANDIDATE`
   (always-HITL), score-independent.
 
 ## 7. Open questions
+
+Tier-1 items resolved during review are folded into §2 above. The full
+research register — OQ-01–OQ-21 plus the H7/H8 hypotheses and the
+generalization-boundary question — lives in the companion document
+`ADR-045-companion-research-register.md` alongside this ADR. Items still
+open *within* the ADR's scope:
 
 - Evidence-verifier mechanics: which component performs the independent
   check for each template family (per-template verifier plugins vs. a
