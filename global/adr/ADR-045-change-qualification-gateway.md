@@ -70,7 +70,12 @@ governance.change_runs (
 );
 governance.demotions (
     template_id, version, demoted_at, trigger, root_cause,
-    rollback_executed bool, cooldown_days, fix_and_check_added text
+    rollback_executed bool, cooldown_days, fix_and_check_added text,
+    precheck_snapshot    jsonb,       -- rubric_inputs, computed_score, running_hot, context at decision time
+    just_culture_class   text,        -- human_error | at_risk_behavior | reckless_behavior
+    systemic_pressure    text,        -- e.g. missing template coverage, friction, unverified evidence path
+    reentry_signed_by    text,        -- reentry_owner sign-off before status leaves COOLDOWN/DEMOTED
+    reentry_signed_at    timestamptz
 );
 governance.running_hot (
     flag_id, set_by, set_at, reason, cleared_at  -- cleared_at null = active
@@ -182,6 +187,64 @@ The same substrate serves statistical-process-control governance:
 New policy families (backup verification, rotation health, data-quality
 gates) register as new template namespaces against the same run/demotion
 machinery rather than new services.
+
+### 2.8 Demotion Review & Re-Entry Protocol (Just Culture & Local Rationality)
+
+Demotion starts a time-boxed cooldown owned by `reentry_owner` (§2.1, §2.7).
+Re-entry is a systemic design review, not a blame exercise: roughly 94% of
+organizational problems belong to the system (tools, processes, incentives)
+rather than individual actors. Before clearing a template's cooldown or
+promoting a new version (v1 → v2), the `reentry_owner` completes the
+following checklist:
+
+#### 1. Reconstruct Local Rationality (No Hindsight Bias)
+
+Before judging the outcome, inspect the decision from *inside* the
+execution context at the time:
+
+- **Inspect `precheck_snapshot` & `change_runs`:** What `rubric_inputs`,
+  `computed_score`, `parameters_hash`, context, and `governance.running_hot`
+  state were visible when `change.precheck` ran?
+- **Review `attested_by` vs. `verified_by` & `evidence_ref`:** What signals
+  did the executing agent/runner see that made the action look clean or
+  safe at the time?
+- **Answer the systemic question:** *"How did our system allow this to
+  fail?"* rather than *"Who failed?"*
+
+#### 2. Classify Under Just Culture & Apply the Matching Systemic Fix
+
+Record `just_culture_class` on `governance.demotions` and ensure
+`fix_and_check_added` addresses the system condition:
+
+- **Human Error** *(inadvertent slip, lapse, or mistake while trying to do
+  the right thing)* → **Fix the System:** Add guardrails, tighten
+  `rubric_inputs` / blast-radius caps, or clarify the template parameters so
+  the next run cannot make the same slip.
+- **At-Risk Behavior** *(shortcut taken because the system subtly rewarded
+  it — e.g., missing template coverage or friction pushing toward
+  psql/kubectl exec)* → **Remove the Pressure:** Identify why the shortcut
+  made sense at the time, expand template coverage or runner ergonomics,
+  and close the bypass path.
+- **Reckless Behavior** *(consciously disregarding a substantial,
+  unjustifiable risk — e.g., bypassing the isolated runner or tampering
+  with templates/run records)* → **Sanction & Enforce:** Apply hard blocks,
+  revoke credentials, and confirm `alters_permissions` /
+  `overwrites_manual_edits` remain permanently `CANDIDATE`.
+
+#### 3. Verify Anti-Theater & Re-Entry Gate
+
+- **Functional check added:** Confirm `fix_and_check_added` includes an
+  independently verifiable `evidence_ref` (not "no complaints" or exit code
+  0) so defects cannot be swallowed quietly.
+- **Version bump & sign-off:** Confirm whether the fix requires a new
+  template version (v1 → v2, resetting clean-run counts) and record
+  `reentry_signed_by` / `reentry_signed_at` before lifting the gate.
+
+*(Note: `precheck_snapshot` captures the `POST /v1/change/precheck` context
+and `governance.running_hot` state at execution time — populated by the
+service from the stored precheck record, never caller-supplied, per the
+same "computed, not asserted" rule as scoring — while `change_runs`
+already preserves `attested_by`, `verified_by`, and `evidence_ref`.)*
 
 ## 3. Consequences
 
