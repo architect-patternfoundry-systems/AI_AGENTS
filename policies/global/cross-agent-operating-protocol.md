@@ -89,6 +89,17 @@ Before editing:
   repository-specific scanner exists and the change touches configuration,
   credentials, deployment files, or integrations, run the approved workspace
   secret scan or report that no scanner is available.
+- A merge is verified, not merely reported. Before declaring a PR merged:
+  - Check the PR's actual `baseRefName` — tooling may infer a non-default
+    base (e.g., the branch the feature branch was cut from), and a
+    successful merge then lands the work on the wrong branch.
+  - For squash merges, compare the merge commit's tree to the PR head's
+    tree (`git diff <merge_commit> <head>` after fetch); for regular
+    merges, verify the head is an ancestor of the base tip. "Merged" per
+    the API is not proof the intended content arrived.
+  - Incident signature (2026-12, two independent sessions): a squash
+    merged before the last commits reached the head branch, and a squash
+    merged onto a non-default base. The API reported success both times.
 
 If work appears lost, stop destructive cleanup and preserve the repository
 state. Before concluding that work is unrecoverable, inspect recoverable Git
