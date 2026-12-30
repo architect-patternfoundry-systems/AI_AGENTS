@@ -61,6 +61,16 @@ Use structured logging (JSON) with consistent fields:
 - **P2 - Medium**: Response within 1 hour
 - **P3 - Low**: Response within 24 hours
 
+
+### Outbound Notification HTTP Clients
+
+Python HTTP clients (`urllib`, `requests`) posting through Cloudflare-fronted
+endpoints MUST set an explicit `User-Agent` — the default `Python-urllib/3.x`
+UA is 403'd at the edge by bot filtering. Use a named UA (`<service>/<version>`).
+Observed: receipt-watchdog heartbeat 403 (2026-12-30), Discord webhook error
+1010. This is a silent-failure class: best-effort notify wrappers swallow the
+error, so the send appears to succeed while the edge rejects it.
+
 ### Required Alerts
 - Service down (P0)
 - High error rate (>5% for 5 minutes) (P1)
